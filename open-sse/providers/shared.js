@@ -104,6 +104,12 @@ export const ANTHROPIC_COMPAT_BASE = "https://api.anthropic.com/v1";
 // intentionally matching the Hub client, not the server host.
 export { ANTIGRAVITY_IDE_VERSION };
 export const ANTIGRAVITY_IDE_BASE_URL = "https://daily-cloudcode-pa.googleapis.com";
+// Chat transport hosts, tried in order. BaseExecutor advances on 429/network failure.
+export const ANTIGRAVITY_IDE_BASE_URLS = [
+  ANTIGRAVITY_IDE_BASE_URL,
+  "https://daily-cloudcode-pa.sandbox.googleapis.com",
+  "https://cloudcode-pa.googleapis.com",
+];
 export const ANTIGRAVITY_IDE_USER_AGENT = buildAntigravityUserAgent(ANTIGRAVITY_IDE_VERSION);
 
 // Antigravity OAuth client credentials (public CLI client — duplicated in usage.js + src/lib/oauth)
