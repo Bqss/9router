@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createProviderConnection } from "@/models";
+import { guardedFetch, isBlockedUrlError } from "@/lib/network/guardedFetch.js";
 
 /**
  * POST /api/oauth/xiaomi-mimo/api-key
@@ -36,7 +37,7 @@ export async function POST(request) {
     let modelCount = 0;
     if (key) {
       try {
-        const resp = await fetch(`${effectiveBaseUrl}/models`, {
+        const resp = await guardedFetch(request)(`${effectiveBaseUrl}/models`, {
           method: "GET",
           headers: {
             Authorization: `Bearer ${key}`,
@@ -49,7 +50,10 @@ export async function POST(request) {
           modelCount = Array.isArray(data?.data) ? data.data.length : 0;
           validated = true;
         }
-      } catch {
+      } catch (error) {
+        if (isBlockedUrlError(error)) {
+          return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+        }
         // Network error — still allow import (key may be valid but network blocked)
       }
     }

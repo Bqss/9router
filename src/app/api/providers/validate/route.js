@@ -15,6 +15,7 @@ import {
   isNousApiKeyAccepted,
 } from "open-sse/services/nous.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
+import { guardedFetch } from "@/lib/network/guardedFetch.js";
 import { createKimiApiKeyProbe, isKimiApiKeyAccepted } from "open-sse/services/kimi.js";
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
@@ -233,7 +234,7 @@ export async function POST(request) {
         };
         if (organization) headers["OpenAI-Organization"] = organization;
 
-        const azureRes = await fetch(url, {
+        const azureRes = await guardedFetch(request)(url, {
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -444,7 +445,11 @@ export async function POST(request) {
           };
           const headers = {};
           if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
-          const res = await fetch(endpoints[provider], { headers, signal: AbortSignal.timeout(8000) });
+          // Only ollama-local takes a caller-supplied host; its default (loopback) stays reachable.
+          const fetcher = provider === "ollama-local"
+            ? guardedFetch(request, { trustedOrigins: [new URL(resolveOllamaLocalHost()).origin] })
+            : fetch;
+          const res = await fetcher(endpoints[provider], { headers, signal: AbortSignal.timeout(8000) });
           // xai returns 400 for bad key, 403 for valid-but-no-credit. Other providers use 401.
           if (provider === "xai") {
             isValid = res.status === 200 || res.status === 403;

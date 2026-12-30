@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { fetchPublic } from "@/shared/utils/ssrfGuard.js";
+import { guardedFetch, isBlockedUrlError } from "@/lib/network/guardedFetch.js";
 import { isLocalRequest } from "@/dashboardGuard";
 
 // Fetch with timeout wrapper
@@ -11,11 +11,6 @@ const withTimeout = (fetcher, url, options, timeout = 10000) => {
     )
   ]);
 };
-
-// Remote callers may only reach public hosts: resolves DNS and refuses redirects, so
-// neither a wildcard-DNS name nor a 30x can reach an internal service, and the API key
-// is never forwarded to a redirect target.
-const fetchPublicOnly = (url, options) => fetchPublic(url, options, { maxRedirects: 0 });
 
 // Validate URL format
 const isValidUrl = (url) => {
@@ -73,8 +68,8 @@ export async function POST(request) {
 
     // SSRF guard for remote callers; local host keeps self-hosted nodes (e.g. ollama-local)
     const isLocal = isLocalRequest(request);
-    const fetchWithTimeout = (url, options) =>
-      withTimeout(isLocal ? fetch : fetchPublicOnly, url, options);
+    const fetcher = guardedFetch(request);
+    const fetchWithTimeout = (url, options) => withTimeout(fetcher, url, options);
 
     // Custom Embedding Validation - test POST /embeddings directly
     if (type === "custom-embedding") {
@@ -199,7 +194,7 @@ export async function POST(request) {
 
     return NextResponse.json({ valid: false, error: getModelsErrorMessage(res.status) });
   } catch (error) {
-    if (error.message?.startsWith("Blocked URL")) {
+    if (isBlockedUrlError(error)) {
       console.warn("Provider node validation blocked:", error.message);
       return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
     }

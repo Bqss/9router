@@ -3,6 +3,8 @@ import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import bcrypt from "bcryptjs";
+import { verifyDashboardPassword } from "@/lib/auth/dashboardSession";
+import { hasValidCliToken } from "@/dashboardGuard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -13,6 +15,21 @@ const SETTINGS_RESPONSE_HEADERS = {
 
 // Secrets must never be mass-assigned from request body (CWE-915)
 const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
+
+// Settings that decide who can log in: changing one needs the password, so a stolen
+// session (or a dashboard left open) cannot turn itself into permanent access.
+const AUTH_SETTING_KEYS = [
+  "requireLogin", "authMode", "ssoType",
+  "oidcIssuerUrl", "oidcClientId", "oidcClientSecret",
+  "samlEntryPoint", "samlIssuer", "samlCert",
+];
+
+function changesAuthSettings(body, settings) {
+  return AUTH_SETTING_KEYS.some((key) => {
+    if (body[key] === undefined || body[key] === settings[key]) return false;
+    return !(key === "requireLogin" && body[key] === true); // turning login on is always fine
+  });
+}
 
 export async function GET() {
   try {
@@ -106,7 +123,6 @@ export async function PATCH(request) {
       const salt = await bcrypt.genSalt(10);
       body.password = await bcrypt.hash(body.newPassword, salt);
       delete body.newPassword;
-      delete body.currentPassword;
     }
 
     if (Object.prototype.hasOwnProperty.call(body, "oidcClientSecret")) {
@@ -114,6 +130,16 @@ export async function PATCH(request) {
         delete body.oidcClientSecret;
       }
     }
+
+    if (changesAuthSettings(body, await getSettings()) &&
+        !(await hasValidCliToken(request)) &&
+        !(await verifyDashboardPassword(body.currentPassword))) {
+      return NextResponse.json({
+        error: body.currentPassword ? "Invalid current password" : "Current password required",
+        code: "PASSWORD_REQUIRED",
+      }, { status: 403 });
+    }
+    delete body.currentPassword; // never persist it
 
     const settings = await updateSettings(body);
 

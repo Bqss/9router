@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { FILTERS } from "./filters.js";
+import { guardedFetch } from "@/lib/network/guardedFetch.js";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function GET(request) {
   }
 
   try {
-    const res = await fetch(url);
+    const res = await guardedFetch(request, { maxRedirects: 5 })(url);
     if (!res.ok) {
       return NextResponse.json({ data: [] });
     }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createProviderConnection } from "@/models";
+import { guardedFetch, isBlockedUrlError } from "@/lib/network/guardedFetch.js";
 
 const GITLAB_DEFAULT_BASE = "https://gitlab.com";
 
@@ -24,13 +25,13 @@ export async function POST(request) {
     const base = (baseUrl?.trim() || GITLAB_DEFAULT_BASE).replace(/\/$/, "");
 
     // Verify token by fetching current user
-    const userRes = await fetch(`${base}/api/v4/user`, {
+    const userRes = await guardedFetch(request)(`${base}/api/v4/user`, {
       headers: { "Private-Token": token.trim(), Accept: "application/json" },
     });
 
     if (!userRes.ok) {
-      const err = await userRes.text();
-      return NextResponse.json({ error: `GitLab token verification failed: ${err}` }, { status: 401 });
+      // The host is caller-supplied, so never echo its response body.
+      return NextResponse.json({ error: `GitLab token verification failed (${userRes.status})` }, { status: 401 });
     }
 
     const user = await userRes.json();
@@ -56,6 +57,9 @@ export async function POST(request) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    if (isBlockedUrlError(error)) {
+      return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+    }
     console.error("GitLab PAT auth error:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

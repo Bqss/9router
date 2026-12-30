@@ -28,6 +28,7 @@ export default function ProfilePage() {
   const [dbStatus, setDbStatus] = useState({ type: "", message: "" });
   const [dbAuth, setDbAuth] = useState({ open: false, mode: "", password: "" });
   const pendingImportRef = useRef(null);
+  const authPromptRef = useRef(null);
   const [oidcForm, setOidcForm] = useState({
     authMode: "password",
     oidcIssuerUrl: "",
@@ -322,15 +323,40 @@ export default function ProfilePage() {
     }
   };
 
+  const askPassword = () => new Promise((resolve) => {
+    authPromptRef.current = resolve;
+    setDbAuth({ open: true, mode: "auth", password: "" });
+  });
+
+  const closeDbAuth = () => {
+    setDbAuth({ open: false, mode: "", password: "" });
+    authPromptRef.current?.(null);
+    authPromptRef.current = null;
+  };
+
+  // PATCH login-related settings; the server asks for the password when one changes.
+  const patchAuthSettings = async (payload) => {
+    const send = (body) => fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const res = await send(payload);
+    if (res.status !== 403) return res;
+    const data = await res.clone().json().catch(() => ({}));
+    if (data.code !== "PASSWORD_REQUIRED") return res;
+    const currentPassword = await askPassword();
+    return currentPassword ? send({ ...payload, currentPassword }) : res;
+  };
+
   const updateRequireLogin = async (requireLogin) => {
     try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requireLogin }),
-      });
+      const res = await patchAuthSettings({ requireLogin });
       if (res.ok) {
         setSettings(prev => ({ ...prev, requireLogin }));
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setPassStatus({ type: "error", message: data.error || "Failed to update require login" });
       }
     } catch (err) {
       console.error("Failed to update require login:", err);
@@ -370,11 +396,7 @@ export default function ProfilePage() {
         payload.oidcClientSecret = secret;
       }
 
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const res = await patchAuthSettings(payload);
 
       const data = await res.json();
       if (res.ok) {
@@ -422,17 +444,13 @@ export default function ProfilePage() {
     setOidcTestStatus({ type: "", message: "" });
 
     try {
-      const saveRes = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          authMode: oidcForm.authMode || settings.authMode || "password",
-          oidcIssuerUrl: issuerUrl,
-          oidcClientId: clientId,
-          oidcScopes: scopes || "openid profile email",
-          oidcLoginLabel: oidcForm.oidcLoginLabel.trim() || "Sign in with OIDC",
-          ...(secret ? { oidcClientSecret: secret } : {}),
-        }),
+      const saveRes = await patchAuthSettings({
+        authMode: oidcForm.authMode || settings.authMode || "password",
+        oidcIssuerUrl: issuerUrl,
+        oidcClientId: clientId,
+        oidcScopes: scopes || "openid profile email",
+        oidcLoginLabel: oidcForm.oidcLoginLabel.trim() || "Sign in with OIDC",
+        ...(secret ? { oidcClientSecret: secret } : {}),
       });
 
       const saved = await saveRes.json().catch(() => ({}));
@@ -563,11 +581,7 @@ export default function ProfilePage() {
         samlAttributeName: samlForm.samlAttributeName.trim() || "name",
       };
 
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const res = await patchAuthSettings(payload);
 
       const data = await res.json();
       if (res.ok) {
@@ -728,6 +742,10 @@ export default function ProfilePage() {
   // Confirm password modal, then run export or import.
   const handleDbAuthConfirm = async () => {
     const { mode, password } = dbAuth;
+    if (mode === "auth") {
+      authPromptRef.current?.(password);
+      authPromptRef.current = null;
+    }
     setDbAuth({ open: false, mode: "", password: "" });
     if (mode === "export") await handleExportDatabase(password);
     else if (mode === "import") await runImportDatabase(password);
@@ -1668,12 +1686,12 @@ export default function ProfilePage() {
 
       <Modal
         isOpen={dbAuth.open}
-        onClose={() => setDbAuth({ open: false, mode: "", password: "" })}
+        onClose={closeDbAuth}
         title="Confirm Password"
         size="sm"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDbAuth({ open: false, mode: "", password: "" })} disabled={dbLoading}>
+            <Button variant="ghost" onClick={closeDbAuth} disabled={dbLoading}>
               Cancel
             </Button>
             <Button variant="primary" onClick={handleDbAuthConfirm} loading={dbLoading} disabled={!dbAuth.password}>
@@ -1683,7 +1701,7 @@ export default function ProfilePage() {
         }
       >
         <p className="text-text-muted mb-3 text-sm">
-          Enter your current password to {dbAuth.mode === "export" ? "export" : "import"} the database.
+          Enter your current password to {dbAuth.mode === "auth" ? "change login settings" : `${dbAuth.mode} the database`}.
         </p>
         <Input
           type="password"
