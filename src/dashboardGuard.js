@@ -42,6 +42,7 @@ const ALWAYS_PROTECTED = [
   "/api/shutdown",
   "/api/settings/database",
   "/api/version/shutdown",
+  "/api/auth/reset-password",
   "/api/version/update",
   "/api/oauth/cursor/auto-import",
   "/api/oauth/kiro/auto-import",
@@ -190,6 +191,17 @@ async function isAuthenticated(request) {
   const settings = await loadSettings();
   if (settings && settings.requireLogin === false) return true;
   return false;
+}
+
+/**
+ * Second auth check for handlers guarding credentials, so skipping the middleware is not
+ * enough to reach them. Returns a 401 response to send back, or null when allowed.
+ * `strict` ignores requireLogin=false, matching ALWAYS_PROTECTED.
+ */
+export async function denyUnauthenticated(request, { strict = false } = {}) {
+  if (await hasValidCliToken(request)) return null;
+  if (await (strict ? hasValidToken(request) : isAuthenticated(request))) return null;
+  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 }
 
 function isPublicApi(pathname) {

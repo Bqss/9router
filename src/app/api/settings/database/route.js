@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { exportDb, getSettings, importDb } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { verifyDashboardPassword } from "@/lib/auth/dashboardSession";
-import { hasValidCliToken } from "@/dashboardGuard";
+import { denyUnauthenticated, hasValidCliToken } from "@/dashboardGuard";
 
 // Password re-auth is skipped only for a verified CLI token: the header being present proves nothing.
 const PASSWORD_HEADER = "x-9r-password";
 
 export async function GET(request) {
+  const denied = await denyUnauthenticated(request, { strict: true });
+  if (denied) return denied;
   try {
     if (!(await hasValidCliToken(request)) && !(await verifyDashboardPassword(request.headers.get(PASSWORD_HEADER)))) {
       return NextResponse.json({ error: "Invalid password" }, { status: 401 });
@@ -21,6 +23,8 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
+  const denied = await denyUnauthenticated(request, { strict: true });
+  if (denied) return denied;
   try {
     const { password, ...payload } = await request.json();
     if (!(await hasValidCliToken(request)) && !(await verifyDashboardPassword(password))) {

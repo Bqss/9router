@@ -4,7 +4,7 @@ import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import bcrypt from "bcryptjs";
 import { verifyDashboardPassword } from "@/lib/auth/dashboardSession";
-import { hasValidCliToken } from "@/dashboardGuard";
+import { denyUnauthenticated, hasValidCliToken } from "@/dashboardGuard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -31,7 +31,9 @@ function changesAuthSettings(body, settings) {
   });
 }
 
-export async function GET() {
+export async function GET(request) {
+  const denied = await denyUnauthenticated(request);
+  if (denied) return denied;
   try {
     const settings = await getSettings();
     const { password, oidcClientSecret, ...safeSettings } = settings;
@@ -77,6 +79,8 @@ function validatePromptConfig(config) {
 }
 
 export async function PATCH(request) {
+  const denied = await denyUnauthenticated(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     if (body.customPromptConfig !== undefined) {

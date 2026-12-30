@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import dns from "node:dns";
 
-const state = vi.hoisted(() => ({ local: false, settings: {}, saved: null }));
+const state = vi.hoisted(() => ({ local: false, loggedIn: true, settings: {}, saved: null }));
 vi.mock("@/dashboardGuard", () => ({
   isLocalRequest: () => state.local,
   hasValidCliToken: async (request) => request.headers.get("x-9r-cli-token") === "good",
+  denyUnauthenticated: async () => (state.loggedIn ? null : new Response("{}", { status: 401 })),
 }));
 vi.mock("@/lib/auth/dashboardSession", () => ({
   verifyDashboardPassword: async (password) => password === "right",
@@ -14,6 +15,11 @@ vi.mock("@/lib/localDb", () => ({
   updateSettings: async (body) => { state.saved = body; return { ...state.settings, ...body }; },
   exportDb: async () => ({ secret: "db" }),
   importDb: vi.fn(),
+  getApiKeys: vi.fn(async () => []),
+  createApiKey: vi.fn(),
+  getApiKeyById: vi.fn(),
+  updateApiKey: vi.fn(),
+  deleteApiKey: vi.fn(),
 }));
 vi.mock("@/lib/network/outboundProxy", () => ({ applyOutboundProxyEnv: vi.fn() }));
 vi.mock("open-sse/services/combo.js", () => ({ resetComboRotation: vi.fn() }));
@@ -26,6 +32,9 @@ vi.mock("@/models", () => ({
 
 const database = await import("@/app/api/settings/database/route.js");
 const settings = await import("@/app/api/settings/route.js");
+const keys = await import("@/app/api/keys/route.js");
+const keyById = await import("@/app/api/keys/[id]/route.js");
+const reset = await import("@/app/api/auth/reset-password/route.js");
 const gitlab = await import("@/app/api/oauth/gitlab/pat/route.js");
 const mimo = await import("@/app/api/oauth/xiaomi-mimo/api-key/route.js");
 const mcp = await import("@/app/api/cli-tools/cowork-mcp-tools/route.js");
@@ -39,8 +48,23 @@ const req = (body, { method = "POST", headers = {}, url = "http://router.test/ap
 
 beforeEach(() => {
   state.local = false;
+  state.loggedIn = true;
   state.saved = null;
   state.settings = { requireLogin: true, authMode: "password", oidcIssuerUrl: "" };
+});
+
+it("credential handlers reject unauthenticated requests even when middleware is skipped", async () => {
+  state.loggedIn = false;
+  const ctx = { params: Promise.resolve({ id: "1" }) };
+  const handlers = [
+    keys.GET, keys.POST, keyById.GET, keyById.PUT, keyById.DELETE,
+    settings.GET, settings.PATCH, database.GET, database.POST, reset.POST,
+  ];
+  for (const handler of handlers) {
+    const res = await handler(req({ name: "poc" }, { headers: { "x-9r-password": "right" } }), ctx);
+    expect(res.status).toBe(401);
+  }
+  expect(state.saved).toBeNull();
 });
 
 describe("database export re-auth", () => {

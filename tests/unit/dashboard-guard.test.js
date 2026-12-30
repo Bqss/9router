@@ -306,3 +306,17 @@ describe("dashboard guard helpers", () => {
     expect(__test__.extractApiKey(apiRequest)).toBe("header-key");
   });
 });
+
+describe("password reset needs a real credential", () => {
+  it("refuses a local request when requireLogin is off, but accepts the CLI token", async () => {
+    vi.clearAllMocks();
+    process.env.NINEROUTER_PEER_TOKEN = PEER_TOKEN;
+    mocks.getSettings.mockResolvedValue({ requireLogin: false });
+    mocks.getConsistentMachineId.mockResolvedValue("cli-token");
+
+    const refused = await proxy(localRequest("/api/auth/reset-password"));
+    expect(refused.status).toBe(401);
+    const allowed = await proxy(localRequest("/api/auth/reset-password", { "x-9r-cli-token": "cli-token" }));
+    expect(allowed).toBe(mocks.nextResponse);
+  });
+});
