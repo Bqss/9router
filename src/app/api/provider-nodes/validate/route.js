@@ -1,16 +1,21 @@
 import { NextResponse } from "next/server";
-import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
+import { fetchPublic } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
 
 // Fetch with timeout wrapper
-const fetchWithTimeout = (url, options, timeout = 10000) => {
+const withTimeout = (fetcher, url, options, timeout = 10000) => {
   return Promise.race([
-    fetch(url, options),
+    fetcher(url, options),
     new Promise((_, reject) => 
       setTimeout(() => reject(new Error("Request timeout")), timeout)
     )
   ]);
 };
+
+// Remote callers may only reach public hosts: resolves DNS and refuses redirects, so
+// neither a wildcard-DNS name nor a 30x can reach an internal service, and the API key
+// is never forwarded to a redirect target.
+const fetchPublicOnly = (url, options) => fetchPublic(url, options, { maxRedirects: 0 });
 
 // Validate URL format
 const isValidUrl = (url) => {
@@ -67,13 +72,9 @@ export async function POST(request) {
     }
 
     // SSRF guard for remote callers; local host keeps self-hosted nodes (e.g. ollama-local)
-    if (!isLocalRequest(request)) {
-      try {
-        assertPublicUrl(baseUrl);
-      } catch {
-        return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
-      }
-    }
+    const isLocal = isLocalRequest(request);
+    const fetchWithTimeout = (url, options) =>
+      withTimeout(isLocal ? fetch : fetchPublicOnly, url, options);
 
     // Custom Embedding Validation - test POST /embeddings directly
     if (type === "custom-embedding") {
@@ -97,7 +98,8 @@ export async function POST(request) {
       if (embedRes.status === 401 || embedRes.status === 403) {
         return NextResponse.json({ valid: false, error: "API key unauthorized" });
       }
-      const errBody = await embedRes.text().catch(() => "");
+      // Never echo upstream bodies to remote callers
+      const errBody = isLocal ? await embedRes.text().catch(() => "") : "";
       return NextResponse.json({
         valid: false,
         error: `Embeddings request failed (${embedRes.status})${errBody ? `: ${errBody.slice(0, 200)}` : ""}`,
@@ -197,6 +199,10 @@ export async function POST(request) {
 
     return NextResponse.json({ valid: false, error: getModelsErrorMessage(res.status) });
   } catch (error) {
+    if (error.message?.startsWith("Blocked URL")) {
+      console.warn("Provider node validation blocked:", error.message);
+      return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+    }
     const errorMessage = getErrorMessage(error);
     console.error("Error validating provider node:", {
       message: error.message,
